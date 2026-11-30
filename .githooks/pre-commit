@@ -19,21 +19,40 @@
 #
 # One-time setup per clone (activates this directory as the hook path):
 #     git config core.hooksPath .githooks
+#
+# And a python3 that can import the 'markdown' package. Two supported
+# setups:
+#   macOS (Homebrew python - venvs have no pip, so target site-packages):
+#     python3 -m venv ~/.venvs/render-guide
+#     python3 -m pip install \
+#       --target ~/.venvs/render-guide/lib/python3.X/site-packages markdown
+#   RHEL (plain pip works):
+#     python3 -m pip install --user markdown
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
-if [ -x /tmp/render_guide_venv/bin/python3 ]; then
-    PY=/tmp/render_guide_venv/bin/python3
-else
-    PY=python3
+# Find a python3 that can import markdown: the persistent render venv
+# first, then the plain interpreter.
+PY=""
+for cand in "$HOME/.venvs/render-guide/bin/python3" python3; do
+    if "$cand" -c 'import markdown' >/dev/null 2>&1; then
+        PY="$cand"
+        break
+    fi
+done
+
+if [ -z "$PY" ]; then
+    echo "pre-commit: no python3 with the 'markdown' package available." >&2
+    echo "Set it up once (see the header of this hook for both variants):" >&2
+    echo "  macOS: python3 -m venv ~/.venvs/render-guide && \\" >&2
+    echo "         python3 -m pip install --target ~/.venvs/render-guide/lib/python3.X/site-packages markdown" >&2
+    echo "  RHEL:  python3 -m pip install --user markdown" >&2
+    exit 1
 fi
 
 "$PY" docs/render_guide.py || {
     echo >&2
     echo "pre-commit: could not re-render the operational guide (see error above)." >&2
-    echo "If the 'markdown' package is missing, set the renderer venv up once with:" >&2
-    echo "    python3 -m venv /tmp/render_guide_venv" >&2
-    echo "    /tmp/render_guide_venv/bin/pip install markdown" >&2
     exit 1
 }
 

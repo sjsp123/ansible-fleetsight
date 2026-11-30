@@ -52,6 +52,13 @@
   ansible.builtin.command: "{{ idm_hc_cmd }}"
   register: idm_hc_result
   changed_when: false
+  # Never fail on the raw exit code: ipa-healthcheck returns non-zero for
+  # WARNING findings too (e.g. the umask-skipped file-permission checks
+  # under a CIS-hardened 027 umask), and failing here would preempt the
+  # role's own logic. The dedicated "Fail if errors/critical" task below
+  # is the single failure point - it parses the JSON and fails only on
+  # ERROR/CRITICAL findings, gated by idm_hc_fail_on_error.
+  failed_when: false
   become: true
 
 - name: Debug raw healthcheck JSON (for troubleshooting)

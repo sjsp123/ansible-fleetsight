@@ -14,13 +14,20 @@ dashboard's own dependency footprint at "python3 standard library
 only" (see that role's README).
 
 Usage (from the repo root, after editing OPERATIONAL_SUPPORT_GUIDE.md):
+requires a python3 that can import the 'markdown' package. Two
+supported setups (matching .githooks/pre-commit):
 
-    python3 -m venv /tmp/render_guide_venv          # first time only
-    /tmp/render_guide_venv/bin/pip install markdown  # first time only
-    /tmp/render_guide_venv/bin/python3 docs/render_guide.py
+    macOS (Homebrew python - venvs have no pip, so target site-packages):
+      python3 -m venv ~/.venvs/render-guide
+      python3 -m pip install \
+        --target ~/.venvs/render-guide/lib/python3.X/site-packages markdown
+      ~/.venvs/render-guide/bin/python3 docs/render_guide.py
 
-Or, if the `markdown` package is already available on your machine:
+    RHEL (plain pip works):
+      python3 -m pip install --user markdown
+      python3 docs/render_guide.py
 
+Or any other python3 that already has `markdown` importable:
     python3 docs/render_guide.py
 
 Then commit the regenerated roles/linuxdb_dashboard/files/guide_content.html
