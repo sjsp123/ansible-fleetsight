@@ -7,7 +7,7 @@ references.
 | Report | Date | Host | Impact |
 |---|---|---|---|
 | [RHEL 10.3 container networking — podman 6 / slirp4netns removal](incident-el10_3-container-networking.md) | 10–11 Nov 2026 | aap27 (AAP controller) | **All AAP jobs failed** — no task ran |
-| RHEL 10.3 IdM/Tomcat 9→10.1 transition | 10 Nov 2026 | idm1 (IdM server) | Nightly IdM patch failed; KDC down after reboot |
+| [RHEL 10.3 IdM/Tomcat 9→10.1 transition — and the systemd `Requires=` that kept it broken](incident-el10_3-idm-tomcat-transition.md) | 10 Nov – 4 Dec 2026 | idm1 (IdM server) | Nightly IdM patch failed; KDC down after reboot; upgrade unrunnable for weeks |
 
 ---
 
