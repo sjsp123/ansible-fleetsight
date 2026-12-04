@@ -1,0 +1,16 @@
+# Managed by ansible_operations (roles/idm_systemd_ordering).
+#
+# Orders this unit after the IdM Directory Server, but deliberately
+# uses Wants= rather than Requires=: Requires= propagates stops, so
+# any explicit "systemctl stop dirsrv" (including the stop ipa-server-upgrade
+# runs during its DS restart cycle) also stops this unit. That broke
+# ipa-server-upgrade on idm1 on 2026-12-04 — see the role README before
+# changing this back.
+[Unit]
+After={{ idm_systemd_ordering_dependency }}
+Wants={{ idm_systemd_ordering_dependency }}
+
+[Service]
+ExecStartPre=/bin/sh -c 'i=0; until (echo > /dev/tcp/127.0.0.1/{{ idm_systemd_ordering_ds_port }}) 2>/dev/null; do sleep 2; i=$((i+1)); [ $i -gt {{ idm_systemd_ordering_ds_wait_loops }} ] && exit 1; done'
+Restart=on-failure
+RestartSec=15

@@ -1,0 +1,27 @@
+---
+# Knobs for roles/idm_systemd_ordering. See README.md for the incident
+# that motivated this role (2026-12-04 idm1 ipa-server-upgrade outage).
+
+# Units that must start after the IdM Directory Server. On idm1 these
+# drop-ins were hand-created on 2026-11-23 during the post-Tomcat-9-to-10.1
+# recovery with Requires=dirsrv — the Requires= had to go (stop
+# propagation killed the CA mid-upgrade). This role deploys the
+# corrected version.
+idm_systemd_ordering_units:
+  - krb5kdc.service
+  - kadmin.service
+  - pki-tomcatd@pki-tomcat.service
+
+# Dependency referenced by After=/Wants= in the drop-ins. The instance
+# name is deployment-specific (REALM with dashes), so it stays a
+# variable.
+idm_systemd_ordering_dependency: dirsrv@LAB-EXAMPLE-COM.service
+
+# Directory Server port the ExecStartPre readiness loop waits on.
+idm_systemd_ordering_ds_port: 389
+
+# How long the ExecStartPre loop waits for DS to accept connections
+# before giving up (iterations x 2s sleep).
+idm_systemd_ordering_ds_wait_loops: 60
+
+idm_systemd_ordering_dropin: 99-ipa-order.conf

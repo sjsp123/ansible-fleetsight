@@ -1,0 +1,14 @@
+---
+# idm_systemd_ordering.yml — deploy the corrected IdM systemd ordering
+# drop-ins (Wants=dirsrv, NOT Requires=). Backstory: hand-made drop-ins
+# from the 2026-11-23 recovery used Requires=dirsrv, whose stop
+# propagation killed krb5kdc/kadmin/pki-tomcatd whenever dirsrv was
+# explicitly stopped — including by ipa-server-upgrade itself, which
+# then failed at its CA REST steps on every attempt. See
+# roles/idm_systemd_ordering/README.md.
+
+- name: IdM systemd ordering drop-ins (stop-safe)
+  hosts: idm
+  become: true
+  roles:
+    - role: idm_systemd_ordering

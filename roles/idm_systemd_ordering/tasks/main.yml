@@ -1,0 +1,37 @@
+---
+# Deploys the corrected 99-ipa-order.conf drop-ins for the IdM units
+# that depend on Directory Server ordering. See README.md for why
+# Requires= was replaced with Wants=.
+
+- name: Ensure drop-in directories exist
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: "{{ idm_systemd_ordering_units }}"
+
+- name: Deploy ordering drop-in (Wants=, never Requires= — see role README)
+  ansible.builtin.template:
+    src: 99-ipa-order.conf.j2
+    dest: "/etc/systemd/system/{{ item }}.service.d/{{ idm_systemd_ordering_dropin }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ idm_systemd_ordering_units }}"
+  notify: Systemd daemon-reload
+
+# Belt and braces: the template cannot produce Requires=, but a
+# hand-edited drop-in could drift back to it. Fail loudly if so —
+# this exact mistake took down the CA during ipa-server-upgrade.
+- name: Verify no drop-in carries Requires= (stop propagation breaks ipa-server-upgrade)
+  ansible.builtin.command:
+    cmd: >-
+      grep -q '^Requires='
+      /etc/systemd/system/{{ item }}.service.d/{{ idm_systemd_ordering_dropin }}
+  register: idm_ordering_requires_check
+  loop: "{{ idm_systemd_ordering_units }}"
+  changed_when: false
+  failed_when: idm_ordering_requires_check.rc == 0
+  check_mode: false
