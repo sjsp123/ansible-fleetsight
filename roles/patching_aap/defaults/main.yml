@@ -29,9 +29,17 @@ patching_aap_expected_containers:
   - automation-metrics-tasks
   - automation-metrics-scheduler
 
-# Installer preflight requires free space for the deployment (which lives
-# under $HOME on this build) — checked on / and /home before patching.
+# Host-level patch headroom on / — dnf packages, logs, crash dumps.
 patching_aap_min_free_bytes: 21474836480   # 20 GiB
+
+# /home headroom. The 20 GiB figure above is the INSTALLER preflight for a
+# fresh deployment under $HOME; this runbook only patches an existing
+# deployment (no redeploy; reboots are manual by policy), so /home — where
+# the deployment tree and the rootless podman storage live — gets its own,
+# smaller floor. Set when the single 20 GiB check failed on 2026-12-04:
+# /home (39G LV, ~50% used) had 19.63 GiB free — 370 MiB short — while /
+# had 51G free. The gap was image storage, not missing patch headroom.
+patching_aap_min_free_bytes_home: 10737418240   # 10 GiB
 
 # Platform gateway probe (any of these statuses means "answering")
 patching_aap_gateway_url: "https://aap27.lab.example.com"

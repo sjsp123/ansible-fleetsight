@@ -48,6 +48,26 @@
       {% endfor %}
   when: idm_hc_extra_sources | length > 0
 
+# Heal the CIS-umask side effect BEFORE checking: /run/ipa/services.list
+# is rewritten by ipaplatform/base/services.py on every ipactl-driven
+# service start/stop with the CALLING process's umask. From a
+# CIS-hardened root shell (umask 027 via /etc/profile) that leaves the
+# file 0640, and IPAFileCheck reports an ERROR ("too restrictive: 0640,
+# should be 0644") until the next systemd-driven start (boot / ipa.service)
+# rewrites it under its own 0022 umask. Normalize it here so the check
+# measures IPA health rather than the last interactive shell's umask.
+# Upstream context: FreeIPA #7193 enforces its own umask at INSTALL time
+# on hardened/STIG sites, but the runtime write path inherits the caller.
+- name: Normalize /run/ipa/services.list mode (CIS umask 027 side effect)
+  ansible.builtin.file:
+    path: /run/ipa/services.list
+    state: file
+    mode: "0644"
+  become: true
+  # The file does not exist while IPA is stopped — that condition is the
+  # services check's job to report, not this task's.
+  failed_when: false
+
 - name: Run IdM healthcheck
   ansible.builtin.command: "{{ idm_hc_cmd }}"
   register: idm_hc_result

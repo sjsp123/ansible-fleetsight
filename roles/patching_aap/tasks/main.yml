@@ -34,12 +34,16 @@
            'failed units: ' ~ (patching_aap_pre_failed_units.stdout | default('') | trim),
            'user bus unreachable over non-interactive SSH — skipped (containers check covers this)') }}
 
-- name: PRE — assert free disk space on / and /home (installer preflight)
+- name: PRE — assert free disk space on / and /home (patch preflight)
+  # Two floors, not one: / needs real patch headroom (installer-scale 20 GiB);
+  # /home only hosts the ALREADY-DEPLOYED tree + rootless podman storage, so
+  # its floor is smaller. One shared 20 GiB floor failed on 2026-12-04 with
+  # /home 370 MiB short — see defaults/main.yml for the full story.
   ansible.builtin.assert:
     that:
       - (ansible_mounts | selectattr('mount', 'equalto', '/') | map(attribute='size_available') | list | first | int) >= patching_aap_min_free_bytes
-      - (ansible_mounts | selectattr('mount', 'equalto', '/home') | map(attribute='size_available') | list | first | int) >= patching_aap_min_free_bytes
-    success_msg: "PRE: disk free space OK (>= {{ patching_aap_min_free_bytes }} bytes on / and /home)"
+      - (ansible_mounts | selectattr('mount', 'equalto', '/home') | map(attribute='size_available') | list | first | int) >= patching_aap_min_free_bytes_home
+    success_msg: "PRE: disk free space OK (>= {{ patching_aap_min_free_bytes }} bytes on /, >= {{ patching_aap_min_free_bytes_home }} bytes on /home)"
 
 - name: PRE — list running AAP containers (rootless podman, as the service account)
   ansible.builtin.command: podman ps --format "{{ podman_ps_fmt }}"
