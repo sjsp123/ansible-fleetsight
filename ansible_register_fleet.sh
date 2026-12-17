@@ -5,7 +5,7 @@
 # playbook asserts on length, so never reuse an old one.
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")"
 
 if [ -f "$HOME/.vault_pass" ]; then
   export ANSIBLE_VAULT_PASSWORD_FILE="$HOME/.vault_pass"

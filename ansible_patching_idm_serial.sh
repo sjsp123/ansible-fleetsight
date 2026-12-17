@@ -4,7 +4,7 @@
 # Single IdM server = brief lab-wide auth/DNS window while it patches.
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")"
 
 if [ -f "$HOME/.vault_pass" ]; then
   export ANSIBLE_VAULT_PASSWORD_FILE="$HOME/.vault_pass"

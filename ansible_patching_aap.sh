@@ -7,7 +7,7 @@
 # re-run this wrapper to re-verify platform health.
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")"
 
 # Vaulted group_vars decrypt automatically when the password file exists
 if [ -f "$HOME/.vault_pass" ]; then
