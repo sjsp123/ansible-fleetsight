@@ -1,0 +1,23 @@
+---
+# ansible-navigator.yml — project settings for running playbooks inside an
+# execution environment (EE). ansible-navigator picks this up automatically
+# when run from the repo root. Full walkthrough:
+# docs/ansible-navigator-and-lint.md
+#
+# The EE image is ALREADY present in admin1's local podman store (pulled
+# during the AAP trial). pull.policy: missing means "only pull if the
+# image is not local", so runs never contact registry.redhat.io — that
+# registry needs Red Hat service-account credentials, and without them a
+# default-policy run fails with "invalid username/password: unauthorized".
+ansible-navigator:
+  execution-environment:
+    image: registry.redhat.io/ansible-automation-platform-27/ee-supported-rhel9:latest
+    pull:
+      policy: missing
+    volume-mounts:
+      # ansible.cfg points at ~/.vault_pass, but inside the EE ~ is
+      # /home/runner — the host's vault password is invisible without this
+      # mount, and every vaulted group_vars file fails to decrypt.
+      - src: /home/svc_ansible/.vault_pass
+        dest: /home/runner/.vault_pass
+        options: Z
