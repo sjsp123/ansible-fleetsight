@@ -68,8 +68,15 @@
   # services check's job to report, not this task's.
   failed_when: false
 
-- name: Run IdM healthcheck
-  ansible.builtin.command: "{{ idm_hc_cmd }}"
+# Run under an explicit umask 022: SSH/PAM sessions on CIS-hardened hosts
+# inherit umask 027 (login.defs + profile), and under 027 the
+# ipahealthcheck.ipa.files checks SKIP their permission verification
+# entirely ("Unexpected umask 0o027 expected 0o022, skipping file
+# permissions") — three permanent WARNINGs in every ansible-driven run,
+# and zero permission coverage. 022 is what the daily systemd timer run
+# uses, so this matches its semantics and its coverage.
+- name: Run IdM healthcheck (umask 022 so file-permission checks execute)
+  ansible.builtin.shell: "umask 022; {{ idm_hc_cmd }}"
   register: idm_hc_result
   changed_when: false
   # Never fail on the raw exit code: ipa-healthcheck returns non-zero for
