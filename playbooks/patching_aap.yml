@@ -6,7 +6,8 @@
 # manual bounce. Pre/post health gates verify the platform before and
 # after the patch.
 #
-# AAP job template: patch-aap-health (Limit: aap_servers)
+# Scheduled: cron 22:00 daily on the control node (mirror of the retired
+# AAP template patch-aap-health) — see README "Scheduled jobs".
 # CLI:
 #   ansible-playbook playbooks/patching_aap.yml \
 #     -e target_host=aap27.lab.example.com

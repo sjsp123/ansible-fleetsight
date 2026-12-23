@@ -19,6 +19,10 @@ group_vars/*/site_hosts.yml
 .DS_Store
 **/.DS_Store
 
+# ansible-navigator run artifacts (replayable job JSON, timestamped,
+# written next to the playbook during EE runs)
+*-artifact-*.json
+
 # Architecture export build artifacts (not committed):
 docs/architecture/export/fonts/
 docs/architecture/export/node_modules/

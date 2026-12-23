@@ -13,10 +13,12 @@
 #     hardcoded estate control node with vaulted credentials)
 #   - yum → dnf (RHEL 10)
 #
-# AAP job template: patch-idm-serial (Limit: idm — never the fleet)
+# Scheduled: cron 21:00 daily on the control node with
+#   -e target_host=idm   (the inventory GROUP — mirrors the retired AAP
+#                         template's survey answer; never the fleet)
 # CLI:
 #   ansible-playbook playbooks/patching_idm_serial.yml \
-#     -e target_host=idm1.lab.example.com
+#     -e target_host=idm1.lab.example.com   # (or -e target_host=idm)
 #
 # KNOWN ISSUE (10 Nov 2026, resolved) — RHEL 10.3 Tomcat 9→10.1 transition:
 #   The 10.3 AppStream moves Dogtag PKI from tomcat9 to tomcat 10.1

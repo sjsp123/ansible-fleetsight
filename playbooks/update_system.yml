@@ -5,6 +5,9 @@
 #
 #   ansible-playbook playbooks/update_system.yml -e target_hosts=client1
 #
+# Scheduled: cron 23:00 daily (client1, aap1, nfs1 — auto-reboot) and
+# 23:30 daily (admin1 — system_update_reboot_enabled=false, manual reboot).
+#
 # Useful overrides:
 #   -e system_update_reboot_enabled=false   # patch only, never reboot
 #   -e system_update_security_only=true     # security errata only
