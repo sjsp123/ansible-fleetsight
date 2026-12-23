@@ -48,4 +48,5 @@ extra-vars, e.g. `-e patching_idm_history_enabled=false`.
   `named` is required here because idm1 runs integrated DNS.
 - Future integration: the `idm_healthchecks` role can be appended after
   a patch+reboot for a full `ipa-healthcheck` sweep — consider wiring
-  that into the job template when EDA arrives.
+  that into the cron patching entry (or Event-Driven Ansible, when it
+  arrives).

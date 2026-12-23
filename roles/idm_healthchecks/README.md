@@ -11,6 +11,7 @@ Red Hat and FreeIPA documentation describe `ipa-healthcheck` as the primary tool
 
 - Optionally ensures the `ipa-healthcheck` package is installed via `dnf`.
 - Ensures the healthcheck log directory exists (default `/var/log/ipa/healthcheck`).
+- Normalizes `/run/ipa/services.list` to `0644` before the run — see "The umask interaction" below.
 - Builds a healthcheck command based on `idm_hc_mode`:
   - `all` – runs all configured checks.
   - `services` – runs `ipahealthcheck.meta.services` only.
@@ -75,6 +76,35 @@ Whenever this role runs with `idm_hc_dashboard_enabled: true` (the default), it 
 This works unchanged whether there is exactly one IdM server (homelab) or several replicated ones (work, six servers) - the dashboard has no assumption about how many IdM hosts exist, it just reads whatever is under `idm_hc_dashboard_dir`.
 
 See `roles/linuxdb_dashboard/README.md` for the dashboard side of this integration, and `roles/idm_healthcheck_watch`/`roles/idm_healthcheck_watcher` for the separate proactive email-alerting path (syslog + Postfix relay) that complements this dashboard view.
+
+## The umask interaction (CIS-hardened hosts)
+
+`/run/ipa/services.list` is rewritten by `ipaplatform/base/services.py` on
+every `ipactl`-driven service start/stop, using the **calling process's
+umask**. Under systemd (boot, `ipa.service` start) that is `0022` and the
+file lands `0644` as `IPAFileCheck` expects. From a CIS-hardened root
+shell (`umask 027` via `/etc/profile`) the file lands `0640`, and the
+daily `ipa-healthcheck.timer` run — systemd context, umask `0022`, so its
+file-permission checks DO execute — reports:
+
+```
+IPAFileCheck ERROR — Permissions of /run/ipa/services.list are too
+restrictive: 0640 and should be 0644
+```
+
+…until the next systemd-driven start rewrites the file. Note the inverse
+quirk: healthcheck run interactively/over sudo under the 027 umask SKIPS
+its file-permission checks entirely ("Unexpected umask 0o027 expected
+0o022, skipping file permissions" WARNINGs) — so the only context that
+flags the drift is the one that did not cause it.
+
+The role does two things about this: it **normalizes the file mode before
+every run**, and it **runs ipa-healthcheck under an explicit `umask 022`**
+(`shell: umask 022; ipa-healthcheck ...`) so the file-permission checks
+actually execute in ansible-driven runs too, matching the nightly timer
+run's coverage. Upstream context: FreeIPA ticket #7193 made the installer
+enforce its own umask on hardened/STIG sites, but the runtime write path
+still inherits the caller's.
 
 ## Usage
 

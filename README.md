@@ -7,6 +7,21 @@ general operational scripts. Everything here is built to run from
 third-party repos — so it patches cleanly via `dnf update` on any RHEL
 host.
 
+## Related repos (one homelab, three repos)
+
+| Repo | Role in the system |
+|---|---|
+| **this repo** | Operational roles — logging, hostinfo, patching evidence pipeline |
+| *(private)* AAP 2.7 controller build | Controller-native operations: RHEL 10.2, IdM-integrated, custom EE, patching runbooks — trial ended; kept as the second-mode reference |
+| [sjsp123/redhat-satellite-study-guide](https://github.com/sjsp123/redhat-satellite-study-guide) | **Satellite 6.19 (new)** — content, subscriptions, errata-gated patching engine |
+
+Integration plan: the fleet registers to Satellite, hosts draw packages from
+CV-promoted content, and this repo's `dnf history` / CSV evidence pipeline keeps
+recording unchanged — Satellite adds an independent compliance layer (errata status,
+CV promotion audits, rex job records). Full walkthrough:
+[`labs/lab-06-aap27-integration.md`](https://github.com/sjsp123/redhat-satellite-study-guide/blob/main/labs/lab-06-aap27-integration.md)
+in the Satellite repo.
+
 ## Red Hat references — IdM/Tomcat 9→10.1 transition (incident 10 Nov 2026)
 
 The nightly `patch-idm-serial` run hit the AppStream boundary where RHEL 10.3 moves Dogtag PKI
@@ -21,6 +36,21 @@ including the `ipadb.so` / `kdb_function_table` signature when `krb5-server` upd
 - [Updating IdM packages (RHEL 10 docs)](https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/10/html/installing_identity_management/update-downgrade-ipa)
   — the supported IdM update procedure: `dnf upgrade ipa-* 389-ds-*` / `dnf distro-sync ipa-* 389-ds-*`,
   plus the minor-version stepping rule for IdM upgrades
+
+Full incident write-up (including the 4 Dec recurrence and the `Requires=`
+stop-propagation root cause): [`docs/incident-el10_3-idm-tomcat-transition.md`](docs/incident-el10_3-idm-tomcat-transition.md).
+
+## Learning ansible-navigator and ansible-lint
+
+Post-AAP-trial, the controller-era tooling still runs locally on admin1: the
+EE images are in the local podman store, and `ansible-navigator` 26.8.0 +
+`ansible-lint` 26.8.0 are installed. The committed
+[`ansible-navigator.yml`](ansible-navigator.yml) makes a bare
+`ansible-navigator run` work without registry credentials — see
+[`docs/ansible-navigator-and-lint.md`](docs/ansible-navigator-and-lint.md)
+for the two first-run gotchas (the registry pull policy, and the
+vault-password mount into the EE) plus the lint story (which EE lints and
+which does not).
 
 ## Red Hat references — podman 6 / slirp4netns removal (incident 10 Nov 2026)
 
@@ -84,11 +114,16 @@ roles/
   idm_healthcheck_watcher/ Optional centralized email alerting on idm_healthcheck_watch findings, via log_db (log_collector only)
   service_failure_alert/ RETIRED per-host alerting via OnFailure= - disabled by default, superseded by service_failure_watcher/ (see Alerting section)
   idm_healthchecks/     Runs ipa-healthcheck on IdM masters/replicas (ad hoc/post-patch, feeds linuxdb_dashboard)
+  idm_systemd_ordering/ systemd drop-ins ordering IdM services after dirsrv (Wants=, stop-safe - see role README)
   hostinfo/             Fleet-wide host inventory/reporting
   linuxdb_reports/      Timestamped df/proc/svr_check + system_stats + dnf_updates history, per host
   config_snapshot/      Timestamped config file snapshots + change history, per host (RHEL/OL 7-10)
   linuxdb_dashboard/    Read-only web UI over hostinfo.csv + linuxdb_reports + config_snapshot history, also serves OPERATIONAL_SUPPORT_GUIDE.md at /guide (pre-rendered - see docs/render_guide.py)
   system_update/        Patch management
+  patching_idm/         IdM master patching: dnf + reboot + ipactl service verification (8 services must be RUNNING)
+  patching_aap/         AAP controller-host patching with pre/post platform health gates (no auto-reboot by policy)
+  patching_history/     Shared patching-history CSV writer on the collector (included by every patching role)
+  silence_setroubleshoot/  Silence setroubleshootd AVC noise (Red Hat KB 2762771); optional SELinux disabling on non-prod hosts
   push_script/          Ad-hoc script distribution and execution
   lineage/          Ad-hoc "why is this running?" process/port/file/container causality trace (no binary install needed)
   system_poweroff/      Graceful shutdown of RHEL/OL 7-10 hosts (physical HPE iLO/IPMI or virtual), with an out-of-band power-off verification check
@@ -97,10 +132,14 @@ playbooks/
   deploy_timesync_role.yml  Chrony/NTP deployment via redhat.rhel_system_roles.timesync - see rhel_system_roles/README.md
   service_failure_alert.yml RETIRED - per-host OnFailure= alerting, disabled by default (tears down old deployments instead - see Alerting section)
   idm_healthcheck.yml       IdM health check runs
+  idm_systemd_ordering.yml  IdM systemd ordering drop-ins (dirsrv Wants= fix) - see roles/idm_systemd_ordering/README.md
   hostinfo.yml               Host inventory collection
   linuxdb_dashboard.yml     Diagnostic history collection + dashboard web UI
   system_health_report.yml  Fleet health/config report
   update_system.yml         Patching
+  patching_aap.yml          AAP controller-host patching (cron 22:00 daily) - see roles/patching_aap/README.md
+  patching_idm_serial.yml   Serial IdM patching with reboot verification (cron 21:00 daily) - see roles/patching_idm/README.md
+  silence_setroubleshoot.yml  SELinux noise suppression (homelab scope)
   lineage.yml           Ad-hoc process/port/file/container causality trace - see roles/lineage/README.md
   system_poweroff.yml       Power down RHEL/OL 7-10 hosts and confirm they are off - see roles/system_poweroff/README.md
   collect_ilo.yml           Ad hoc HPE firmware/hardware inventory collection over ipmitool/ilorest/ssacli (no dedicated role)
@@ -125,25 +164,32 @@ has annotated screenshots of both web dashboards (`log_search_ui`,
 `linuxdb_dashboard`) captured from the home lab — useful as a
 reference for what each dashboard looks like.
 
-## AAP 2.7 platform deployment (controller-native operations)
+## Control planes: admin1 (cron) and AAP — two supported modes
 
-This repo is consumed from TWO control planes:
+This repo is controller-agnostic by design and has run under BOTH
+modes. Today the active mode is admin1 + cron; the AAP mode is dormant
+(the trial licence expired 2026-12-22) but the instance is kept intact
+as a working reference — for a fresh trial licence or a work-style
+AAP estate:
 
-| Control plane | What runs there |
-|---|---|
-| `admin1` (CLI, this checkout) | Interactive tooling and wrappers, the dashboard reader, alerting/watcher timers (cron) |
-| `aap27.lab.example.com` (AAP 2.7, containerized) | Scheduled + surveyed operational automation: patching, DNS standardisation, fleet reporting, IdM healthchecks |
+| Mode | What runs there | Status |
+|---|---|---|
+| **admin1 (CLI + cron)** — this checkout | **All** scheduled automation via cron (see below), interactive tooling and wrappers, the dashboard reader, alerting/watcher timers | **ACTIVE** |
+| **aap27.lab.example.com** (AAP 2.7, containerized) | Scheduled + surveyed operational automation: patching, fleet reporting, IdM healthchecks — via projects, job templates and schedules | **DORMANT** — unlicensed (jobs fail at launch until a licence is applied); instance, project and job history intact and queryable (see Tooling below) |
 
-The platform runs AAP 2.7 containerized with a custom execution
+The platform ran AAP 2.7 containerized with a custom execution
 environment (`aap-operations-ee`) built from this repo's pinned
-`requirements.yml` — so CLI and controller runs execute against the same
-collection versions.
+`requirements.yml` — so CLI and controller runs executed against the
+same collection versions. The image is still in admin1's local podman
+store and is what [`ansible-navigator`](docs/ansible-navigator-and-lint.md)
+runs against today, so the same-collection-version guarantee carries
+over to the cron era.
 
 ### Controller-native patterns in this repo
 
 These are the migration rules that keep the content working from both
 control planes (each was learned the hard way — see the failure notes in
-the platform build log):
+the AAP platform build notes):
 
 - `inventory.ini` is **context-free**: no `ansible_connection=local`, no
   control-node assumptions. The controller's inventory is sourced from
@@ -161,16 +207,84 @@ the platform build log):
 - Patching roles record **evidence**: a counts CSV plus per-host full
   transaction detail files on the collector.
 
-### Controller job templates
+### Scheduled jobs (cron on the control node)
 
-| Template | Scope | Schedule | Notes |
-|---|---|---|---|
-| `patch-systems` | `[servers]` minus idm/aap | nightly 23:00 | surveys: target_hosts, update_serial, reboot flag |
-| `patch-idm-serial` | `[idm]` | daily 21:00 | serial 1; `ipactl` 8-service verification after every run |
-| `patch-aap-health` | `[aap_servers]` | manual | PRE/POST platform health gates; reboots of the controller host are manual events |
-| `standardise-dns` | `[servers]` minus idm | ad hoc | idempotent fleet resolver configuration |
-| `hostinfo` / `linuxdb-dashboard` | fleet | daily 00:00 / 00:30 | reporting pipeline; writes land on the collector |
-| `idm-healthcheck` | `[idm]` | ad hoc | full `ipa-healthcheck` sweep (10–20 min on a master) |
+Scheduling currently lives in **cron on admin1** — the entries were set
+up when the AAP trial licence expired (2026-12-22) and mirror the AAP
+schedules exactly; setup and history are in the
+[cron setup section](#3-add-the-crontab-entries) above. Until an AAP
+licence is (re)applied, cron is the only active executor. Keep this
+table and the crontab in sync when adding, removing, or rescheduling
+anything — and when reactivating AAP, flip the two sides (see the
+checklist below) rather than running both:
+
+| Cron entry | Schedule | Playbook | Scope | Notes |
+|---|---|---|---|---|
+| `cron_patch_idm` | daily 21:00 | `patching_idm_serial.yml` | `idm` group (idm1) | serial 1; `ipactl` service verification after every run; auto-reboot |
+| `cron_patch_aap` | daily 22:00 | `patching_aap.yml` | aap27 | pre/post platform health gates; controller-host reboots are manual events |
+| `cron_patch_servers` | daily 23:00 | `update_system.yml` | client1, aap1, nfs1 | patch + auto-reboot when required |
+| `cron_patch_admin1` | daily 23:30 | `update_system.yml` | admin1 | patch only — reboots disabled (`system_update_reboot_enabled=false`) |
+| hostinfo | `0 */6` | `hostinfo.yml` | fleet | inventory/dashboard feed (§3 above) |
+| linuxdb_dashboard | `5 */6` | `linuxdb_dashboard.yml` | fleet | dashboard refresh, 5-min stagger behind hostinfo |
+
+Ad hoc, not scheduled: `standardise_dns.yml` (fleet resolver
+configuration), `idm_healthcheck.yml` (full `ipa-healthcheck` sweep,
+10–20 min on a master), and the reporting/diagnostic playbooks in the
+repository layout tree above.
+
+### Reactivating AAP as the controller (checklist)
+
+The cron mode and the AAP mode must never run simultaneously — two
+controllers patching the same hosts fight over dnf locks and reboot
+timing. When switching in either direction, flip **all** schedules to
+one side first. To bring AAP back as the controller:
+
+1. **Licence**: apply the subscription/manifest (the current instance
+   fails every launch with "License has expired." until then).
+2. **Project**: `ansible_operations` sourcing this repo from VCS, and
+   the controller inventory sourced from this same `inventory.ini` —
+   the repo's controller-agnostic patterns (next subsection) exist
+   precisely so both modes run identical content.
+3. **Execution environment**: rebuild `aap-operations-ee` from the
+   pinned `requirements.yml` so controller runs keep the same
+   collection versions the CLI/navigator runs use.
+4. **Credentials**: machine credential as `svc_ansible` (IPA-issued
+   key) with privilege escalation; no vault secrets are needed in the
+   project — the gitignored `group_vars/all/*_secrets.yml` files do not
+   exist in a VCS-sourced project, and the trial-era runs of the full
+   reporting pipeline succeeded without them (last successful:
+   2026-12-15/16). Re-verify per-playbook variable needs if you extend
+   the set of controller-run playbooks.
+5. **Job templates + surveys** — recreate to match the cron table
+   above, *including the reboot-policy split that the cron entries
+   taught us*:
+   - `patching_idm_serial` — survey `target_host`, default `idm`
+     (the inventory group), serial 1, auto-reboot
+   - `patching_aap` — survey `target_host` = `aap27.lab.example.com`,
+     no auto-reboot (controller-host policy)
+   - `update_system` — **two templates, not one**: the auto-reboot
+     hosts (`client1`, `aap1`, `nfs1`) and admin1 with
+     `system_update_reboot_enabled=false`. The trial-era survey passed
+     `target_hosts=all`, which put the controller in the auto-reboot
+     set — do not reproduce that.
+   - `hostinfo`, `linuxdb_dashboard` — survey `target_hosts`, defaults
+     `all`
+6. **Schedules**: mirror the cron table's times (21:00 / 22:00 / 23:00
+   / 23:30, reporting 6-hourly) so the operational window stays
+   identical.
+7. **Flip the cron side off**: comment out (or delete) the matching
+   entries in svc_ansible's crontab on admin1 — and note that admin1 is
+   still the `log_collector`, the dashboard host, and the cron host for
+   the alerting/watcher timers, which stay regardless of which mode is
+   active.
+8. **Verify** with one ad-hoc launch (e.g. `hostinfo` with
+   `target_hosts=all`) before enabling the patching schedules.
+
+Switching the other way (AAP → cron) is exactly what
+[§3b](#3b-patching-schedules-mirror-of-the-retired-aap-schedules)
+documents — including recovering the schedule definitions from the
+controller API (`rrule` + last-launch survey answers) while it still
+answers.
 
 ### Tooling
 
@@ -182,8 +296,11 @@ the platform build log):
 
 Interactive wrapper scripts, the dashboard reader, and the
 alerting/watcher timers (candidates for Event-Driven Ansible rulebooks
-later). Not everything belongs on the platform — the controller runs
-scheduled/operational automation; the CLI keeps interactive tooling.
+later) — these stay on admin1 in **both** modes. In the current cron
+mode the control node also runs all the scheduled automation (see the
+scheduled-jobs table above); if AAP is reactivated as the controller,
+that moves back there per the checklist — only the interactive tooling
+is permanently CLI-side.
 
 ## Environments
 
@@ -650,7 +767,12 @@ largely-no-op operation (it only touches what actually changed).
 | `roles/linuxdb_reports`, `roles/config_snapshot`, `roles/linuxdb_dashboard` | `playbooks/linuxdb_dashboard.yml` |
 | `roles/hostinfo` | `playbooks/hostinfo.yml` |
 | `roles/idm_healthchecks` | `playbooks/idm_healthcheck.yml` |
+| `roles/idm_systemd_ordering` | `playbooks/idm_systemd_ordering.yml` |
 | `roles/system_update` | `playbooks/update_system.yml` |
+| `roles/patching_idm` | `playbooks/patching_idm_serial.yml` (cron 21:00 daily) |
+| `roles/patching_aap` | `playbooks/patching_aap.yml` (cron 22:00 daily) |
+| `roles/patching_history` | shared `include_role` helper — no dedicated playbook (called by both patching roles) |
+| `roles/silence_setroubleshoot` | `playbooks/silence_setroubleshoot.yml` |
 | `roles/system_poweroff` | `playbooks/system_poweroff.yml` |
 
 If you're not sure which roles changed, `git log --stat` or `git diff
@@ -943,6 +1065,67 @@ crontab -e
   both playbooks hitting the same hosts simultaneously at once; not
   required for a fleet this size.
 
+### 3b. Patching schedules (mirror of the retired AAP schedules)
+
+When the AAP trial ended (2026-12-22), its schedules were mirrored into
+the same crontab. The cadences and survey targets below are copied
+exactly from the AAP job templates (recovered via the controller API's
+`rrule` + last-launch `extra_vars` — the schedules died with the trial
+licence, so the cron copies are now the source of truth):
+
+```cron
+# --- Patching: mirror of the AAP schedules (AAP trial ended 2026-12-22) ---
+# patching_idm_serial 21:00 daily (survey passed target_host=idm = inventory group)
+0 21 * * * cd $HOME/ansible && /usr/bin/ansible-playbook playbooks/patching_idm_serial.yml -e target_host=idm >> $HOME/ansible/logs/cron_patch_idm.log 2>&1
+# patch-aap-health 22:00 daily (reboot is MANUAL by policy in the role)
+0 22 * * * cd $HOME/ansible && /usr/bin/ansible-playbook playbooks/patching_aap.yml -e target_host=aap27.lab.example.com >> $HOME/ansible/logs/cron_patch_aap.log 2>&1
+# patch_servers 23:00 daily — split per reboot policy:
+#   auto-reboot hosts (client1, aap1, nfs1): patch + reboot when required
+0 23 * * * cd $HOME/ansible && /usr/bin/ansible-playbook playbooks/update_system.yml -e target_hosts=client1.lab.example.com,aap1.lab.example.com,nfs1.lab.example.com >> $HOME/ansible/logs/cron_patch_servers.log 2>&1
+#   admin1 (the controller): patch with reboots DISABLED — manual reboot, 23:30 stagger
+30 23 * * * cd $HOME/ansible && /usr/bin/ansible-playbook playbooks/update_system.yml -e target_hosts=admin1.lab.example.com -e system_update_reboot_enabled=false >> $HOME/ansible/logs/cron_patch_admin1.log 2>&1
+```
+
+- `target_host=idm` is the inventory **group**, not a hostname — that is
+  what the AAP survey passed, and it keeps the playbook's `hosts:`
+  pattern resolution identical to what AAP did.
+- The 21/22/23 (+23:30) stagger follows AAP's own; IdM patching (including
+  its reboot + settle window) is normally done well before 23:00, so the
+  fleet patch does not collide with it.
+- `patch_servers` is deliberately NOT `-e target_hosts=all`: the fleet
+  split is **client1/aap1/nfs1 with automatic reboots** (23:00) and
+  **admin1 with `system_update_reboot_enabled=false`** (23:30) — admin1 is
+  the controller, so it is patched but never rebooted by automation;
+  reboot it manually when `needs-restarting -r` says so. idm1 and aap27
+  have their own schedules above; mini (Fedora) and satellite are outside
+  the nightly patch scope.
+- The reporting schedules (`hostinfo-daily`, `linuxdb_dashboard`) were
+  already covered by the `*/6` entries above at the same or finer
+  cadence — they were not duplicated.
+- AAP's three `Cleanup*` management schedules are controller-internal
+  and have no cron equivalent.
+- **Verified with test runs on 2026-12-22** (the day of the switch):
+  the auto-reboot trio patched and rebooted cleanly
+  (`reboot_performed=True` on all three, RC 0, ~7 min with the 30%
+  serial batching), and admin1 patched with
+  `reboot_performed=False` — exactly the split policy. Test runs were
+  logged to `logs/test_patch_*.log` to keep the paper trail separate
+  from the cron logs; a real cron run appends to `logs/cron_patch_*.log`.
+- Background: the AAP jobs these replaced had been failing since the
+  trial licence expired ("License has expired." in the controller job
+  details) — the licence death is what made cron the only executor, and
+  the schedule definitions were recovered from the controller API while
+  it still answered.
+
+### 3c. Gotcha: single-target hostinfo runs overwrite the dashboard view
+
+`hostinfo.yml` rewrites the fleet group in `hostinfo.csv` from whatever
+hosts the run targeted. A verification/learning run with
+`-e target_host=<one host>` therefore makes the linuxdb dashboard's
+"latest" view show one host (with the rest demoted to "Other hosts with
+report history"). Always test with `-e target_host=all`, or re-run a
+full pass afterwards to restore the fleet view.
+
 ### 4. Rotate the logs
 
 Cron output otherwise grows forever. As root, add
@@ -999,9 +1182,12 @@ the interactive SSH result to see if they actually differ.
 | `log-search-ui` won't start after deploy | Syntax error in `app.py`/`wsgi_standalone_server.py`, or `python3-psycopg2` missing | `journalctl -u log-search-ui`; `python3 -m py_compile app.py` |
 | PostgreSQL disk usage growing fast | Retention timer not running, or `log_db_retention_days` too high | `systemctl status log-db-retention-cleanup.timer` |
 | A `log_search_ui`/`log_db` task shows `skipping` for every task, nothing deployed | The corresponding `*_enabled` variable resolved to `false` for this run (no persisted default, or a `-e ...=false` override) | Check `group_vars/all/log_db.yml`; re-run without a `false` override |
+| `ipa-server-upgrade` fails with `RemoteRetrieveError ... /ca/rest/account/login ... Connection refused`, and `pki-tomcatd`/`krb5kdc`/`kadmin` die right after dirsrv restarts | A `99-ipa-order.conf` systemd drop-in uses `Requires=dirsrv` — `Requires=` propagates stops, so the upgrade's own `stop dirsrv` kills the CA/KDC mid-flow | `grep -H Requires= /etc/systemd/system/{krb5kdc,kadmin}.service.d/99-ipa-order.conf /etc/systemd/system/pki-tomcatd@pki-tomcat.service.d/99-ipa-order.conf`; fix with `roles/idm_systemd_ordering`, restart the CA, re-run `ipa-server-upgrade` |
+| Daily healthcheck reports `IPAFileCheck ERROR: Permissions of /run/ipa/services.list are too restrictive: 0640 and should be 0644` | A manual `ipactl` run from a CIS-hardened root shell (umask 027 via `/etc/profile`) — `ipaplatform/base/services.py` writes the file with the caller's umask; the timer run (umask 0022) is the only context whose permission checks actually execute | `chmod 644 /run/ipa/services.list` — or re-run `roles/idm_healthchecks`, which normalizes it first; also self-heals at next boot |
 | ANY playbook — even ones unrelated to logging — fails with `Attempting to decrypt but no vault secrets found` | `group_vars/all/*.yml` (including the vaulted `log_db_secrets.yml`) loads for every host on every run; no vault secret was available | Create `~/.vault_pass` (see step 1 above) or pass `--ask-vault-pass` |
 | Same vault error **after rebuilding or recovering the control node**, even with `~/.vault_pass` present | The recovered `ansible.cfg` may ship with `vault_password_file` commented out — it is a per-admin local override — and the INI parser does not strip inline `#` comments, so an uncommented line that keeps its trailing comment makes Ansible treat the comment as part of the file path | Restore `~/.vault_pass`, then fix the line in one step: `sed -i 's,^vault_password_file.*,vault_password_file = ~/.vault_pass,' ansible.cfg`; verify with `ansible-vault view --vault-password-file ~/.vault_pass group_vars/all/log_db_secrets.yml` |
 | Dashboard shows "No hostinfo.csv found" | `playbooks/hostinfo.yml` hasn't been run yet, or `linuxdb_dashboard_hostinfo_csv_path` doesn't match `host_report_csv_path` | Run `playbooks/hostinfo.yml`; confirm both paths agree (default `/linuxdb/hostinfo/hostinfo.csv`) |
+| Dashboard Overview shows only ONE host in the main table, the rest under "Other hosts with report history" | A `hostinfo.yml` run with a single-target `-e target_host=...` overwrote the fleet group in `hostinfo.csv` | Re-run `playbooks/hostinfo.yml -e target_host=all`; test/learning runs should use `all` (see README §3c) |
 | Host detail page shows the exact `ansible-playbook ... --limit <host>` command instead of data | No `linuxdb_reports` run has collected that check for that host yet | Run the suggested command, or a full `--tags linuxdb_reports` |
 | `linuxdb_reports`/`config_snapshot`/`linuxdb_dashboard` tasks show `skipping` for every task | `linuxdb_reports_enabled`/`config_snapshot_enabled`/`linuxdb_dashboard_enabled` resolved to `false` for this run | Check `group_vars/all/linuxdb_dashboard.yml`; re-run without a `false` override |
 | Dashboard's Config Files tab shows "No config file snapshots yet for this host" | No `config_snapshot` run has collected data for that host yet | Run the suggested command shown on the page, or a full `--tags config_snapshot` |
